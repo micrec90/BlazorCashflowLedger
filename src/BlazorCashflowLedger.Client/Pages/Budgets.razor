@@ -1,0 +1,196 @@
+﻿@page "/budgets"
+@implements IDisposable
+@using System.ComponentModel.DataAnnotations
+@using System.IO
+@using BlazorCashflowLedger.Client.Services
+@using BlazorCashflowLedger.Core.Models
+@using BlazorCashflowLedger.Core.Services
+@using Microsoft.AspNetCore.Components.Forms
+@inject LedgerStateService LedgerState
+@inject CashflowCalculatorService CashflowCalculator
+@inject BrowserStorageService Storage
+
+<PageTitle>Budgets — BlazorCashflowLedger</PageTitle>
+
+<h3>Monthly Category Budgets</h3>
+<p class="text-muted">
+    Compare actual spending against monthly category targets and add new budget categories.
+</p>
+
+@if (!LedgerState.IsInitialized)
+{
+    <p class="text-muted">Loading budgets...</p>
+}
+else
+{
+    var today = DateOnly.FromDateTime(DateTime.Today);
+    var summary = CashflowCalculator.CalculateMonthlySummary(
+        today.Year,
+        today.Month,
+        LedgerState.Categories,
+        LedgerState.Transactions);
+
+    <div class="card mb-4">
+        <div class="card-header fw-semibold">Add Budget Category</div>
+        <div class="card-body">
+            <EditForm Model="_categoryForm" OnValidSubmit="HandleAddCategoryAsync">
+                <DataAnnotationsValidator />
+                <ValidationSummary class="text-danger small mb-2" />
+
+                <div class="row g-3 align-items-end">
+                    <div class="col-md-5">
+                        <label class="form-label">Category Name</label>
+                        <InputText class="form-control" @bind-Value="_categoryForm.Name" placeholder="e.g. Subscriptions, Healthcare" />
+                    </div>
+
+                    <div class="col-md-4">
+                        <label class="form-label">Monthly Limit</label>
+                        <InputNumber class="form-control" @bind-Value="_categoryForm.MonthlyLimit" step="10" />
+                    </div>
+
+                    <div class="col-md-3">
+                        <button type="submit" class="btn btn-primary w-100">Add Category</button>
+                    </div>
+                </div>
+            </EditForm>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header fw-semibold">
+            @today.ToString("MMMM yyyy") Budget Breakdown
+        </div>
+        <div class="card-body">
+            @if (summary.CategoryBreakdown.Count == 0)
+            {
+                <p class="text-muted mb-0">No budget categories configured yet.</p>
+            }
+            else
+            {
+                @foreach (var item in summary.CategoryBreakdown)
+                {
+                    var isOverBudget = item.RemainingAmount < 0;
+                    var clampedPercent = Math.Clamp(item.UtilizationPercent, 0, 100);
+                    var barCss = isOverBudget
+                        ? "bg-danger"
+                        : item.UtilizationPercent >= 80
+                            ? "bg-warning"
+                            : "bg-success";
+
+                    <div class="mb-4 pb-3 border-bottom last-no-border">
+                        <div class="d-flex justify-content-between align-items-baseline mb-1">
+                            <div>
+                                <span class="fw-semibold">@item.CategoryName</span>
+                                <span class="text-muted small ms-2">
+                                    (@item.UtilizationPercent.ToString("0.#")% of limit)
+                                </span>
+                            </div>
+                            <div class="small">
+                                <span class="fw-semibold">@item.SpentAmount.ToString("0.00")</span>
+                                <span class="text-muted"> / @item.MonthlyLimit.ToString("0.00")</span>
+                                <span class="ms-2 fw-semibold @(isOverBudget ? "text-danger" : "text-success")">
+                                    @(isOverBudget
+                                        ? $"Over by {Math.Abs(item.RemainingAmount).ToString("0.00")}"
+                                        : $"{item.RemainingAmount.ToString("0.00")} left")
+                                </span>
+                            </div>
+                        </div>
+
+                        <div class="progress" style="height: 10px;">
+                            <div class="progress-bar @barCss"
+                                 role="progressbar"
+                                 style="width: @clampedPercent.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)%;"
+                                 aria-valuenow="@clampedPercent"
+                                 aria-valuemin="0"
+                                 aria-valuemax="100">
+                            </div>
+                        </div>
+                    </div>
+                }
+            }
+        </div>
+    </div>
+
+    <div class="card mt-4">
+        <div class="card-header fw-semibold">Backup &amp; Restore (JSON)</div>
+        <div class="card-body">
+            <div class="d-flex flex-wrap align-items-center gap-3">
+                <button type="button" class="btn btn-outline-primary btn-sm" @onclick="ExportJsonAsync">
+                    Export JSON
+                </button>
+
+                <label class="btn btn-outline-secondary btn-sm mb-0">
+                    Import JSON
+                    <InputFile OnChange="HandleImportFileAsync" accept=".json,application/json" class="d-none" />
+                </label>
+            </div>
+
+            @if (_importStatus is not null)
+            {
+                <div class="alert @(_importStatus.Success ? "alert-success" : "alert-danger") py-2 mt-3 mb-0 small" role="alert">
+                    @_importStatus.Message
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private CategoryFormModel _categoryForm = new();
+    private LedgerStateService.LedgerImportResult? _importStatus;
+
+    protected override async Task OnInitializedAsync()
+    {
+        LedgerState.OnChange += HandleStateChanged;
+        await LedgerState.InitializeAsync();
+    }
+
+    private async Task HandleAddCategoryAsync()
+    {
+        var category = new BudgetCategory(
+            Id: Guid.NewGuid(),
+            Name: _categoryForm.Name.Trim(),
+            MonthlyLimit: _categoryForm.MonthlyLimit
+        );
+
+        await LedgerState.AddCategoryAsync(category);
+        _categoryForm = new CategoryFormModel();
+    }
+
+    private async Task ExportJsonAsync()
+    {
+        var json = LedgerState.ExportToJson();
+        var fileName = $"cashflow-ledger-{DateTime.Today:yyyy-MM-dd}.json";
+        await Storage.DownloadJsonAsync(fileName, json);
+    }
+
+    private async Task HandleImportFileAsync(InputFileChangeEventArgs e)
+    {
+        var file = e.File;
+        if (file is null)
+        {
+            return;
+        }
+
+        const long maxBytes = 5 * 1024 * 1024;
+        using var stream = file.OpenReadStream(maxBytes);
+        using var reader = new StreamReader(stream);
+        var content = await reader.ReadToEndAsync();
+
+        _importStatus = await LedgerState.ImportFromJsonAsync(content);
+    }
+
+    private void HandleStateChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => LedgerState.OnChange -= HandleStateChanged;
+
+    private sealed class CategoryFormModel
+    {
+        [Required(ErrorMessage = "Category name is required.")]
+        [StringLength(60, ErrorMessage = "Category name must be 60 characters or fewer.")]
+        public string Name { get; set; } = string.Empty;
+
+        [Range(0.01, 100_000_000, ErrorMessage = "Monthly limit must be greater than 0.")]
+        public decimal MonthlyLimit { get; set; } = 200m;
+    }
+}

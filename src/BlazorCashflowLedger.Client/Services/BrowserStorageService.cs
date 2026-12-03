@@ -55,5 +55,17 @@ namespace BlazorCashflowLedger.Client.Services
                 // Ignore storage errors during cleanup
             }
         }
+
+        public async Task<bool> DownloadJsonAsync(string fileName, string jsonContent)
+        {
+            try
+            {
+                return await jsRuntime.InvokeAsync<bool>("cashflowLedgerInterop.downloadJsonFile", fileName, jsonContent);
+            }
+            catch (JSException)
+            {
+                return false;
+            }
+        }
     }
 }
