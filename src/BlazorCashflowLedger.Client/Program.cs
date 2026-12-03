@@ -1,3 +1,4 @@
+using BlazorCashflowLedger.Client.Services;
 using BlazorCashflowLedger.Core.Services;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.Components.WebAssembly.Hosting;
@@ -14,6 +15,8 @@ namespace BlazorCashflowLedger.Client
 
             builder.Services.AddScoped(sp => new HttpClient { BaseAddress = new Uri(builder.HostEnvironment.BaseAddress) });
             builder.Services.AddScoped<CashflowCalculatorService>();
+            builder.Services.AddScoped<BrowserStorageService>();
+            builder.Services.AddScoped<LedgerStateService>();
 
             await builder.Build().RunAsync();
         }
