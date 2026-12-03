@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/BlazorCashflowLedger.Client/BlazorCashflowLedger.Client.csproj" />
+    <Project Path="src/BlazorCashflowLedger.Core/BlazorCashflowLedger.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/BlazorCashflowLedger.Client.Tests/BlazorCashflowLedger.Client.Tests.csproj" />
+    <Project Path="tests/BlazorCashflowLedger.Core.Tests/BlazorCashflowLedger.Core.Tests.csproj" />
+  </Folder>
+</Solution>
