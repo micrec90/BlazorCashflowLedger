@@ -1,0 +1,218 @@
+﻿@page "/transactions"
+@implements IDisposable
+@using System.ComponentModel.DataAnnotations
+@using BlazorCashflowLedger.Client.Services
+@using BlazorCashflowLedger.Core.Models
+@using BlazorCashflowLedger.Core.Services
+@inject LedgerStateService LedgerState
+@inject CashflowCalculatorService CashflowCalculator
+
+<PageTitle>Transactions — BlazorCashflowLedger</PageTitle>
+
+<h3>Transactions &amp; Monthly Cashflow</h3>
+<p class="text-muted">
+    Track income and expenses locally in your browser via <code>localStorage</code>.
+</p>
+
+@if (!LedgerState.IsInitialized)
+{
+    <p class="text-muted">Loading ledger...</p>
+}
+else
+{
+    var today = DateOnly.FromDateTime(DateTime.Today);
+    var summary = CashflowCalculator.CalculateMonthlySummary(
+        today.Year,
+        today.Month,
+        LedgerState.Categories,
+        LedgerState.Transactions);
+
+    <div class="row g-3 mb-4">
+        <div class="col-md-4">
+            <div class="card">
+                <div class="card-body">
+                    <div class="text-muted small">Income (@today.ToString("MMM yyyy"))</div>
+                    <div class="fs-5 fw-semibold text-success">@summary.TotalIncome.ToString("0.00")</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card">
+                <div class="card-body">
+                    <div class="text-muted small">Expenses (@today.ToString("MMM yyyy"))</div>
+                    <div class="fs-5 fw-semibold text-danger">@summary.TotalExpenses.ToString("0.00")</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card">
+                <div class="card-body">
+                    <div class="text-muted small">Net Cashflow (@today.ToString("MMM yyyy"))</div>
+                    <div class="fs-5 fw-semibold @(summary.NetCashflow >= 0 ? "text-primary" : "text-danger")">
+                        @summary.NetCashflow.ToString("0.00")
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card mb-4">
+        <div class="card-header fw-semibold">Add Transaction</div>
+        <div class="card-body">
+            <EditForm Model="_formModel" OnValidSubmit="HandleAddTransactionAsync">
+                <DataAnnotationsValidator />
+                <ValidationSummary class="text-danger small mb-2" />
+
+                <div class="row g-3">
+                    <div class="col-md-2">
+                        <label class="form-label">Kind</label>
+                        <InputSelect class="form-select" @bind-Value="_formModel.Kind">
+                            <option value="@TransactionKind.Expense">Expense</option>
+                            <option value="@TransactionKind.Income">Income</option>
+                        </InputSelect>
+                    </div>
+
+                    <div class="col-md-2">
+                        <label class="form-label">Amount</label>
+                        <InputNumber class="form-control" @bind-Value="_formModel.Amount" step="0.01" />
+                    </div>
+
+                    <div class="col-md-3">
+                        <label class="form-label">Date</label>
+                        <InputDate class="form-control" @bind-Value="_formModel.Date" />
+                    </div>
+
+                    <div class="col-md-3">
+                        <label class="form-label">Category</label>
+                        <InputSelect class="form-select" @bind-Value="_formModel.CategoryId">
+                            @foreach (var category in LedgerState.Categories)
+                            {
+                                <option value="@category.Id">@category.Name</option>
+                            }
+                        </InputSelect>
+                    </div>
+
+                    <div class="col-md-2 d-flex align-items-end">
+                        <button type="submit" class="btn btn-primary w-100">Add</button>
+                    </div>
+
+                    <div class="col-12">
+                        <label class="form-label">Note (optional)</label>
+                        <InputText class="form-control" @bind-Value="_formModel.Note" placeholder="e.g. Groceries, Paycheck, Rent" />
+                    </div>
+                </div>
+            </EditForm>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header d-flex justify-content-between align-items-center fw-semibold">
+            <span>Recorded Transactions (@LedgerState.Transactions.Count)</span>
+            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="ResetSampleAsync">
+                Reset Sample Data
+            </button>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-striped mb-0 align-middle">
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Kind</th>
+                        <th>Category</th>
+                        <th>Note</th>
+                        <th class="text-end">Amount</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var tx in LedgerState.Transactions.OrderByDescending(t => t.Date))
+                    {
+                        var catName = tx.Kind == TransactionKind.Income
+                            ? "Income"
+                            : LedgerState.Categories.FirstOrDefault(c => c.Id == tx.CategoryId)?.Name ?? "Uncategorized";
+
+                        <tr>
+                            <td>@tx.Date.ToString("yyyy-MM-dd")</td>
+                            <td>@tx.Kind</td>
+                            <td>@catName</td>
+                            <td>@(string.IsNullOrWhiteSpace(tx.Note) ? "—" : tx.Note)</td>
+                            <td class="text-end fw-semibold @(tx.Kind == TransactionKind.Income ? "text-success" : "text-danger")">
+                                @(tx.Kind == TransactionKind.Income ? "+" : "-")@tx.Amount.ToString("0.00")
+                            </td>
+                            <td class="text-end">
+                                <button type="button"
+                                        class="btn btn-sm btn-outline-danger"
+                                        @onclick="() => DeleteTransactionAsync(tx.Id)">
+                                    Delete
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+@code {
+    private TransactionFormModel _formModel = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        LedgerState.OnChange += HandleStateChanged;
+        await LedgerState.InitializeAsync();
+
+        if (_formModel.CategoryId == Guid.Empty && LedgerState.Categories.Count > 0)
+        {
+            _formModel.CategoryId = LedgerState.Categories[0].Id;
+        }
+    }
+
+    private async Task HandleAddTransactionAsync()
+    {
+        var categoryId = _formModel.Kind == TransactionKind.Income
+            ? Guid.Empty
+            : _formModel.CategoryId;
+
+        var transaction = new LedgerTransaction(
+            Id: Guid.NewGuid(),
+            Date: DateOnly.FromDateTime(_formModel.Date),
+            Amount: _formModel.Amount,
+            Kind: _formModel.Kind,
+            CategoryId: categoryId,
+            Note: _formModel.Note?.Trim()
+        );
+
+        await LedgerState.AddTransactionAsync(transaction);
+
+        _formModel = new TransactionFormModel
+        {
+            Kind = _formModel.Kind,
+            Date = _formModel.Date,
+            CategoryId = LedgerState.Categories.FirstOrDefault()?.Id ?? Guid.Empty
+        };
+    }
+
+    private Task DeleteTransactionAsync(Guid id) => LedgerState.DeleteTransactionAsync(id);
+
+    private Task ResetSampleAsync() => LedgerState.ResetToSampleDataAsync();
+
+    private void HandleStateChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => LedgerState.OnChange -= HandleStateChanged;
+
+    private sealed class TransactionFormModel
+    {
+        [Range(0.01, 100_000_000, ErrorMessage = "Amount must be greater than 0.")]
+        public decimal Amount { get; set; } = 25m;
+
+        public TransactionKind Kind { get; set; } = TransactionKind.Expense;
+
+        public DateTime Date { get; set; } = DateTime.Today;
+
+        public Guid CategoryId { get; set; }
+
+        [StringLength(200)]
+        public string? Note { get; set; }
+    }
+}
